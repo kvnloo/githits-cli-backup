@@ -96,6 +96,7 @@ import {
   compareLibraries,
   rankAdvisories,
   severityBand,
+  severityCounts,
   severitySpread,
   type VulnSeverityLabel,
   vulnSeverityLabel,
@@ -3336,9 +3337,7 @@ export function packageSpread(
       severityScore: severityScore ?? undefined,
     })),
   );
-  return BUCKET_ORDER.flatMap((key) =>
-    counts[key] ? [`${counts[key]} ${key}`] : [],
-  ).join(", ");
+  return severityCounts(BUCKET_ORDER.map((key) => [key, counts[key]]));
 }
 
 /** Scope totals and uncertainty, then any disputed exclusions to review. */
