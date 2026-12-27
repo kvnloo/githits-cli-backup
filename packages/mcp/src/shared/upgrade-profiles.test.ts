@@ -273,7 +273,7 @@ describe("upgrade outcome per platform", () => {
       [
         `${X64}: Upgrade to 3 fixes 1 of 2 bundled advisories; 2 leaves 2.`,
         // Not "No upgrade fixes": the open one might.
-        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 2 leaves 2. 3 could not be compared, requires glibc 2.27+: GitHits could not finish the inventory. Check the release.`,
+        `${ARM}: No upgrade is confirmed to fix the bundled advisories: 2 leaves 2. 3 (requires glibc 2.27+) could not be compared: GitHits could not finish the inventory. Check the release.`,
       ].join("\n"),
     );
     const only = (fields: Partial<BundledUpgradeProfile>) =>
@@ -303,6 +303,24 @@ describe("upgrade outcome per platform", () => {
     ).toBe(
       "3, 2 could not be compared: GitHits could not finish the inventory. Check the release.",
     );
+    // A floor stays with its version, or its platform, when they share one.
+    const newer = { ...open, requiredGlibcVersion: "2.27" };
+    expect(
+      outcome(groups, [
+        upgrade("3", [
+          on("linux-x64", [], newer),
+          on("linux-arm64", [], newer),
+        ]),
+        upgrade("2", profiles),
+      ])?.sentence,
+    ).toStartWith("3 (requires glibc 2.27+), 2 could not be compared: GitHits");
+    expect(
+      outcome(groups, [
+        upgrade("3", [on("linux-x64", [], open), on("linux-arm64", [], newer)]),
+      ])?.sentence,
+    ).toStartWith(
+      `3 (requires glibc 2.27+ on ${ARM}) could not be compared: GitHits`,
+    );
     expect(
       outcome(groups, [
         upgrade("3", [
@@ -321,14 +339,60 @@ describe("upgrade outcome per platform", () => {
     );
   });
 
+  it.each([
+    ["code", { code: "other" }, ""],
+    ["summary", { summary: "The registry has no wheel." }, ""],
+    ["nextStep", { nextStep: "Ask the publisher." }, ""],
+    // Both print as 10:01 UTC.
+    ["retryAt", { retryAt: "2026-12-27T10:00:50Z" }, "2026-12-27T10:00:10Z"],
+  ] as const)(
+    "keeps reasons that differ only in %s apart",
+    (_field, change, retryAt) => {
+      const groups = [group("linux-x64", "ab"), group("linux-arm64", "ab")];
+      const one = { ...reason, retryAt: retryAt || null };
+      const open = (own: typeof reason) => ({
+        status: "UNVERIFIED",
+        reason: own,
+      });
+      const other = { ...one, ...change };
+      const platforms = outcome(groups, [
+        upgrade("3", [
+          on("linux-x64", [], open(one)),
+          on("linux-arm64", [], open(other)),
+        ]),
+      ])?.sentence.split("\n");
+      expect(platforms).toHaveLength(2);
+      expect(platforms?.[0]).toStartWith(`${X64}: 3 could not be compared: `);
+      expect(platforms?.[1]).toStartWith(`${ARM}: 3 could not be compared: `);
+      const both = (own: typeof reason) => [
+        on("linux-x64", [], open(own)),
+        on("linux-arm64", [], open(own)),
+      ];
+      const upgrades = outcome(groups, [
+        upgrade("3", both(one)),
+        upgrade("2", both(other)),
+      ])?.sentence;
+      expect(upgrades).toStartWith("3 could not be compared: ");
+      expect(upgrades).toContain(" 2 could not be compared: ");
+    },
+  );
+
   it("explains a platform where every outcome is unknown, not one with counts", () => {
-    const text = (components: BundledUpgradeProfile["components"]) =>
+    const text = (
+      components: BundledUpgradeProfile["components"],
+      fields: Partial<BundledUpgradeProfile> = {},
+    ) =>
       outcome(
         [group("linux-arm64", "ab")],
-        [upgrade("2", [on("linux-arm64", components, { reason })])],
+        [upgrade("2", [on("linux-arm64", components, { reason, ...fields })])],
       )?.sentence;
     expect(text([row(0, "", "", "ab")])).toBe(
       "2 has no confirmed fixes (outcome unknown for all 2): GitHits could not finish the inventory. Check the release.",
+    );
+    expect(
+      text([row(0, "", "", "ab")], { requiredGlibcVersion: "2.27" }),
+    ).toStartWith(
+      "2 (requires glibc 2.27+) has no confirmed fixes (outcome unknown for all 2): GitHits",
     );
     expect(text([row(1, "", "", "b")])).toBe(
       "Upgrade to 2 fixes 1 of 2 bundled advisories (outcome unknown for 1 of the 2).",

@@ -1,5 +1,5 @@
 import type { VulnerabilityReport } from "@githits/core-internal";
-import { openResultText } from "./advisory-coverage.js";
+import { openResultKey, openResultText } from "./advisory-coverage.js";
 import { bundledPlatform, groupBy } from "./platform-rows.js";
 import { sanitizeProse, sanitizeTerminalText } from "./terminal-text.js";
 import {
@@ -485,8 +485,7 @@ function platformUpgradeOutcome<
           ...choice,
           floor: bundledUpgradePlatform(view),
           // Counts say what they can; verbose text has the reason beside them.
-          reason:
-            choice.undecided && view.reason ? openResultText(view.reason) : "",
+          reason: choice.undecided ? view.reason : undefined,
         };
       }),
     };
@@ -495,7 +494,7 @@ function platformUpgradeOutcome<
     ...groupBy(results, ({ choices }) =>
       choices.map((choice) => [
         choice.phrase("", { platform: "", total }),
-        choice.reason,
+        openResultKey(choice.reason),
         total ?? choice.total,
       ]),
     ).values(),
@@ -565,11 +564,14 @@ function platformUpgradeOutcome<
         return {
           ...choice,
           ...(total !== undefined && { total }),
-          phrase: (noun?: string) => choice.phrase(noun, options),
+          floors,
+          phrase: (noun?: string, own: PhraseOptions = {}) =>
+            choice.phrase(noun, { ...options, ...own }),
         };
       });
       // An open result with a reason is a sentence of its own; upgrades with
-      // the same result and reason share it.
+      // the same result and reason share it. A libc floor stands with its
+      // version, so that the reason follows the result it explains.
       const open = groupBy(
         choices.flatMap((choice, index) => {
           if (!choice.reason) return [];
@@ -577,12 +579,12 @@ function platformUpgradeOutcome<
             candidates[index]?.version ?? "",
           );
           return {
-            version,
-            result: choice.phrase().slice(version.length),
+            version: `${version}${choice.floors.length ? ` (${choice.floors.join(", ")})` : ""}`,
+            result: choice.phrase("", { platform: "" }).slice(version.length),
             reason: choice.reason,
           };
         }),
-        ({ result, reason }) => [result, reason],
+        ({ result, reason }) => [result, openResultKey(reason)],
       );
       const others = choices.filter((choice) => !choice.reason);
       return `${scoped ? `${names(members)}: ` : ""}${[
@@ -597,9 +599,10 @@ function platformUpgradeOutcome<
               ),
             ]
           : []),
-        ...[...open.values()].map(
-          (own) =>
-            `${own.map(({ version }) => version).join(", ")}${own[0]?.result}: ${own[0]?.reason}`,
+        ...[...open.values()].flatMap(([first, ...rest]) =>
+          first
+            ? `${[first, ...rest].map(({ version }) => version).join(", ")}${first.result}: ${openResultText(first.reason)}`
+            : [],
         ),
       ].join(" ")}`;
     });
